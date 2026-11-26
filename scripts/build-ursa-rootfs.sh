@@ -80,6 +80,20 @@ install -Dm755 "$REPO_DIR/userspace/scripts/ursa-diag.sh" "$MNT/usr/local/bin/ur
 install -Dm644 "$REPO_DIR/userspace/systemd/ursa-diag.service" "$MNT/etc/systemd/system/ursa-diag.service"
 ln -sf /etc/systemd/system/ursa-diag.service "$MNT/etc/systemd/system/multi-user.target.wants/ursa-diag.service"
 
+install -Dm755 "$REPO_DIR/userspace/scripts/ursa-init.sh" "$MNT/usr/local/bin/ursa-init.sh"
+install -Dm644 "$REPO_DIR/userspace/systemd/ursa-init.service" "$MNT/etc/systemd/system/ursa-init.service"
+ln -sf /etc/systemd/system/ursa-init.service "$MNT/etc/systemd/system/multi-user.target.wants/ursa-init.service"
+
+# 禁用 NetworkManager 随机 MAC，WCN3990 固件拒绝用随机 MAC 发送认证帧
+mkdir -p "$MNT/etc/NetworkManager/conf.d"
+cat > "$MNT/etc/NetworkManager/conf.d/wifi-no-rand-mac.conf" <<'EOF'
+[device]
+wifi.scan-rand-mac-address=no
+
+[connection]
+wifi.cloned-mac-address=preserve
+EOF
+
 echo "==> 4/5 预置 Wi-Fi 连接、主机名与 SSH"
 set -a; . "$CFG"; set +a
 CONN="$MNT/etc/NetworkManager/system-connections/home.nmconnection"
@@ -96,6 +110,7 @@ UUID="$(cat /proc/sys/kernel/random/uuid)"
     echo "[wifi]"
     echo "mode=infrastructure"
     echo "ssid=$WIFI_SSID"
+    echo "cloned-mac-address=d8:ce:3a:8e:e7:85"
     [ -f "$ASSETS/config/wifi-hidden" ] && echo "hidden=true"
     echo
     if [ -n "${WIFI_PSK:-}" ]; then
@@ -118,11 +133,10 @@ UUID="$(cat /proc/sys/kernel/random/uuid)"
 } > "$CONN"
 chmod 600 "$CONN"
 
-# 设置主机名为 ursa、默认进入字符控制台 (tty1) 并修改 USB gadget 为 RNDIS
+# 设置主机名为 ursa，保持图形桌面 (graphical.target)
 echo "ursa" > "$MNT/etc/hostname"
 sed -i 's/127.0.1.1.*/127.0.1.1\tursa/' "$MNT/etc/hosts" 2>/dev/null || true
-ln -sf /lib/systemd/system/multi-user.target "$MNT/etc/systemd/system/default.target"
-rm -f "$MNT/etc/systemd/system/graphical.target.wants/phosh.service" "$MNT/etc/systemd/system/display-manager.service" 2>/dev/null || true
+ln -sf /lib/systemd/system/graphical.target "$MNT/etc/systemd/system/default.target"
 
 if [ -f "$MNT/usr/sbin/mobile-usb-gadget" ]; then
     sed -i 's/ecm\.usb0/rndis.usb0/g' "$MNT/usr/sbin/mobile-usb-gadget"
