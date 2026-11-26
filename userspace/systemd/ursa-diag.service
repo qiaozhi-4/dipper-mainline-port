@@ -1,0 +1,12 @@
+[Unit]
+Description=Ursa 手机屏幕开机诊断输出 (tty1)
+After=NetworkManager.service rmtfs.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ursa-diag.sh
+StandardOutput=tty
+TTYPath=/dev/tty1
+
+[Install]
+WantedBy=multi-user.target

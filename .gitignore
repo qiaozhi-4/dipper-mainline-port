@@ -2,3 +2,13 @@
 *.swp
 *.swo
 *~
+
+# 本地线刷包、固件提取产物、构建目录与敏感配置（仅本地保留）
+local-assets/
+build/
+out/
+*.img
+*.tgz
+*.tar.xz
+*.tar.gz
+

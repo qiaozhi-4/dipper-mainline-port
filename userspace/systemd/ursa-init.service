@@ -1,0 +1,10 @@
+[Unit]
+Description=Ursa UFS & Touchscreen Stability Init
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ursa-init.sh
+
+[Install]
+WantedBy=multi-user.target

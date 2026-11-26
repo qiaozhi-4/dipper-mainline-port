@@ -1,0 +1,12 @@
+[Unit]
+Description=Xiaomi Mi 8 Explorer Edition (ursa) 电池充电限幅服务 (60%-80%)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/charge-limit
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
