@@ -1,35 +1,44 @@
 #!/bin/sh
 # 长期插电服务器电池充电限幅守护进程（维持在 60%~80% 之间，防止电池鼓包）。
-# 通过控制 PMI8998 充电器的 status 属性暂停/恢复 USB 充电，暂停时 USB 数据通信保持正常。
+# 通过控制 PMI8998 充电器的 current_max 属性（USB 输入限流）暂停/恢复充电，暂停时 USB 数据通信保持正常。
 CHARGE_LOW=60
 CHARGE_HIGH=80
 CHARGE_INTERVAL=60
 
-CHG=/sys/class/power_supply/pmi8998-charger/status
+CHG=/sys/class/power_supply/pmi8998-charger/current_max
 BAT=/sys/class/power_supply/qcom-battery
 state=
+saved_limit=
 
 set_charging() {
-	[ -w "$CHG" ] || return 0
-	[ "$state" = "$1" ] && return 0
+	[ -e "$CHG" ] || return 0
+	cur=$(cat "$CHG" 2>/dev/null || echo 0)
 	if [ "$1" = on ]; then
-		echo Charging > "$CHG"
+		[ "$state" = on ] && return 0
+		target=${saved_limit:-1500000}
+		if [ "$cur" -eq 0 ] 2>/dev/null; then
+			echo "$target" > "$CHG" 2>/dev/null || { logger -t charge-limit "写入 $CHG 失败"; return 1; }
+		fi
 	else
-		echo Unknown > "$CHG"
+		if [ "$cur" -gt 0 ] 2>/dev/null; then
+			saved_limit=$cur
+		fi
+		[ "$state" = off ] && [ "$cur" -eq 0 ] 2>/dev/null && return 0
+		echo 0 > "$CHG" 2>/dev/null || { logger -t charge-limit "写入 $CHG 失败"; return 1; }
 	fi
 	state=$1
-	logger -t charge-limit "充电状态切换为 $1，当前电量 $(cat "$BAT/capacity" 2>/dev/null || echo '?')%"
+	logger -t charge-limit "充电状态切换为 $1 (current_max=$(cat "$CHG" 2>/dev/null || echo '?'))，当前电量 $(cat "$BAT/capacity" 2>/dev/null || echo '?')%"
 }
 
 trap 'state=; set_charging on; exit 0' TERM INT
 
 # 等待电源子系统就绪
 for _ in $(seq 1 30); do
-	[ -w "$CHG" ] && [ -r "$BAT/capacity" ] && break
+	[ -e "$CHG" ] && [ -r "$BAT/capacity" ] && break
 	sleep 2
 done
 
-[ -w "$CHG" ] || { logger -t charge-limit "未找到充电控制节点 $CHG，退出"; exit 0; }
+[ -e "$CHG" ] || { logger -t charge-limit "未找到充电控制节点 $CHG，退出"; exit 0; }
 
 while :; do
 	cap=$(cat "$BAT/capacity" 2>/dev/null || echo 50)
