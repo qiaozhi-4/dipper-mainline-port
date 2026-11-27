@@ -1,0 +1,12 @@
+[Unit]
+Description=Ursa Power Key Screen Toggle Daemon
+After=plymouth-quit.service systemd-user-sessions.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /usr/local/bin/ursa-screen-toggle.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
