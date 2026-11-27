@@ -84,6 +84,12 @@ install -Dm755 "$REPO_DIR/userspace/scripts/ursa-init.sh" "$MNT/usr/local/bin/ur
 install -Dm644 "$REPO_DIR/userspace/systemd/ursa-init.service" "$MNT/etc/systemd/system/ursa-init.service"
 ln -sf /etc/systemd/system/ursa-init.service "$MNT/etc/systemd/system/multi-user.target.wants/ursa-init.service"
 
+install -Dm755 "$REPO_DIR/userspace/scripts/ursa-screen-monitor.py" "$MNT/usr/local/bin/ursa-screen-monitor.py"
+install -Dm755 "$REPO_DIR/userspace/scripts/ursa-screen-toggle.sh" "$MNT/usr/local/bin/ursa-screen-toggle.sh"
+install -Dm644 "$REPO_DIR/userspace/systemd/ursa-screen-toggle.service" "$MNT/etc/systemd/system/ursa-screen-toggle.service"
+ln -sf /etc/systemd/system/ursa-screen-toggle.service "$MNT/etc/systemd/system/multi-user.target.wants/ursa-screen-toggle.service"
+install -Dm644 "$REPO_DIR/userspace/systemd/99-ursa-powerkey.conf" "$MNT/etc/systemd/logind.conf.d/99-ursa-powerkey.conf"
+
 # 禁用 NetworkManager 随机 MAC，WCN3990 固件拒绝用随机 MAC 发送认证帧
 mkdir -p "$MNT/etc/NetworkManager/conf.d"
 cat > "$MNT/etc/NetworkManager/conf.d/wifi-no-rand-mac.conf" <<'EOF'

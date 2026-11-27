@@ -1,9 +1,11 @@
 [Unit]
-Description=Ursa Power Key Screen Toggle Daemon
+Description=Ursa Interactive Screen Monitor & Menu Daemon
 After=plymouth-quit.service systemd-user-sessions.service
 
 [Service]
 Type=simple
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
 ExecStart=/bin/sh /usr/local/bin/ursa-screen-toggle.sh
 Restart=always
 RestartSec=2

@@ -12,3 +12,4 @@ out/
 *.tar.xz
 *.tar.gz
 
+**/__pycache__/
