@@ -11,6 +11,7 @@ BOOT_COST=""
 DEV_MODEL=""
 OS_NAME=""
 KERNEL_VER=""
+SYS_ARCH=""
 FONT_SET=0
 PREV_CPU_TOTAL=0
 PREV_CPU_IDLE=0
@@ -45,6 +46,15 @@ get_sys_meta() {
     fi
     if [ -z "$KERNEL_VER" ]; then
         KERNEL_VER="$(uname -r 2>/dev/null || echo unknown)"
+    fi
+    if [ -z "$SYS_ARCH" ]; then
+        u_arch=$(uname -m 2>/dev/null || echo unknown)
+        d_arch=$(dpkg --print-architecture 2>/dev/null || echo "")
+        if [ -n "$d_arch" ] && [ "$d_arch" != "$u_arch" ]; then
+            SYS_ARCH="${d_arch} / ${u_arch}"
+        else
+            SYS_ARCH="$u_arch"
+        fi
     fi
 }
 
@@ -158,6 +168,7 @@ render_dashboard() {
         printf '   Model     : %s\033[K\n' "$DEV_MODEL"
         printf '   OS        : %s\033[K\n' "$OS_NAME"
         printf '   Kernel    : %s\033[K\n' "$KERNEL_VER"
+        printf '   Arch      : %s\033[K\n' "$SYS_ARCH"
         printf '   ----------------------------------------\033[K\n'
         printf '   Time      : %s\033[K\n' "$now"
         printf '   Boot At   : %s\033[K\n' "$boot_at"
