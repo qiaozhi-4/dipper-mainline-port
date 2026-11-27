@@ -37,7 +37,9 @@ from typing import Any
 TTY_DEV = "/dev/tty1"
 FB_BLANK_PATH = "/sys/class/graphics/fb0/blank"
 BACKLIGHT_PATH = "/sys/class/backlight/ae94000.dsi.0/brightness"
+BL_POWER_PATH = "/sys/class/backlight/ae94000.dsi.0/bl_power"
 MAX_BRIGHTNESS_PATH = "/sys/class/backlight/ae94000.dsi.0/max_brightness"
+DRM_DPMS_PATH = "/sys/class/drm/card1-DSI-1/dpms"
 CONFIG_PATH = "/etc/ursa-screen-monitor.conf"
 
 # Linux input_event (64-bit): tv_sec(q), tv_usec(q), type(H), code(H), value(i)
@@ -419,7 +421,25 @@ class SystemCollector:
             t_c = int(t_raw) / 10.0
         except ValueError:
             t_c = 0.0
-        return f"{cap}% ({st}, {t_c:.1f}C)"
+
+        # 主线 pmi8998 驱动在 USB 在线且 current_max=0 限流停充时，status 仍会报 Charging，
+        # 因此结合充电器 online/current_max 与电池实时电流判断是否处于限流停充状态。
+        cdir = Path("/sys/class/power_supply/pmi8998-charger")
+        chg_online = read_text(str(cdir / "online"), "")
+        chg_max = read_text(str(cdir / "current_max"), "")
+        if chg_online == "1" and chg_max == "0":
+            st_txt = "Paused"
+        else:
+            st_txt = st
+
+        cur_raw = read_text(str(bdir / "current_now"), "")
+        cur_part = ""
+        try:
+            cur_ma = round(int(cur_raw) / 1000.0)
+            cur_part = f", {cur_ma:+d}mA"
+        except ValueError:
+            pass
+        return f"{cap}% ({st_txt}{cur_part}, {t_c:.1f}C)"
 
     def get_mem_swap(self) -> tuple[str, float, str, float]:
         info: dict[str, int] = {}
@@ -601,18 +621,24 @@ class ScreenController:
         except OSError:
             pass
 
+    def _write_bl_power(self, val: int) -> None:
+        try:
+            Path(BL_POWER_PATH).write_text(f"{val}\n", encoding="utf-8")
+        except OSError:
+            pass
+
     def turn_off(self) -> None:
+        """息屏：仅清黑屏幕并将背光设为 0，避免 fb0/blank=1 触发 msm DPU encoder 锁死。"""
         self.is_on = False
         try:
             Path(BACKLIGHT_PATH).write_text("0\n", encoding="utf-8")
         except OSError:
             pass
         self.write("\033[H\033[2J\033[?25l")
-        self._write_fb_blank(1)
 
     def turn_on_prepare(self) -> None:
-        """先解除 fb 息屏并清屏，待首帧渲染完成后再点亮背光。"""
-        self._write_fb_blank(0)
+        """确保背光电源开启并清屏，待首帧渲染完成后再点亮背光。"""
+        self._write_bl_power(0)
         self.write("\033[H\033[2J\033[?25l")
         self.is_on = True
 

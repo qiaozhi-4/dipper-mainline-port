@@ -11,7 +11,15 @@ export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
 
 if command -v fbterm >/dev/null 2>&1; then
-    # 清空原生 fbcon 缓冲区，防止息屏唤醒瞬间露出旧内容
+    # 若 DRM DPMS 处于 Off 状态，在启动 fbterm 前切换 VT 唤醒面板（避免在 fbterm 内切换导致退出）
+    if [ -r /sys/class/drm/card1-DSI-1/dpms ] && [ "$(cat /sys/class/drm/card1-DSI-1/dpms 2>/dev/null)" != "On" ]; then
+        chvt 2 2>/dev/null || true
+        sleep 0.2
+        chvt 1 2>/dev/null || true
+        sleep 0.2
+    fi
+    echo 0 > /sys/class/backlight/ae94000.dsi.0/bl_power 2>/dev/null || true
+    # 清空原生 fbcon 缓冲区，防止唤醒瞬间露出旧内容
     printf '\033[H\033[2J\033[?25l' > "$TTY_DEV" 2>/dev/null || true
     exec < "$TTY_DEV" > "$TTY_DEV" 2>&1
     exec fbterm -n "Noto Sans Mono CJK SC" -s 24 -- "$PY_BIN" "$MON_SCRIPT"
