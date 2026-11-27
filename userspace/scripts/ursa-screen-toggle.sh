@@ -149,46 +149,46 @@ render_dashboard() {
     ssh_cnt=$(who 2>/dev/null | wc -l)
 
     {
-        printf '\033[H\033[2J\033[?25l'
-        # 顶部空 4 行、左侧缩进 3 格，避开刘海与屏幕圆角遮挡
-        printf '\n\n\n\n'
-        printf '   ========================================\n'
-        printf '             URSA SERVER MONITOR\n'
-        printf '   ========================================\n'
-        printf '   Model     : %s\n' "$DEV_MODEL"
-        printf '   OS        : %s\n' "$OS_NAME"
-        printf '   Kernel    : %s\n' "$KERNEL_VER"
-        printf '   ----------------------------------------\n'
-        printf '   Time      : %s\n' "$now"
-        printf '   Boot At   : %s\n' "$boot_at"
-        printf '   Boot Cost : %s\n' "$BOOT_COST"
-        printf '   Uptime    : %s\n' "$up_time"
-        printf '   ----------------------------------------\n'
-        printf '   CPU Usage : %s (load %s)\n' "$cpu_pct" "$load_avg"
-        printf '   Max Temp  : %s\n' "$cpu_temp"
-        printf '   Battery   : %s\n' "$bat_info"
-        printf '   Memory    : %s\n' "$mem_info"
-        printf '   Swap      : %s\n' "$swap_info"
-        printf '   Disk (/)  : %s\n' "$disk_info"
-        printf '   ----------------------------------------\n'
-        printf '   Wi-Fi IP  : %s\n' "$ip_info"
-        printf '   Net Rate  : %s\n' "$NET_RATE"
-        printf '   Net Total : %s\n' "$NET_TOTAL"
-        printf '   Conn/User : %s TCP | %s login\n' "$tcp_cnt" "$ssh_cnt"
-        printf '   ----------------------------------------\n'
-        printf '   Services:\n'
+        printf '\033[H\033[?25l'
+        # 顶部空 4 行、左侧缩进 3 格，避开刘海与屏幕圆角遮挡；使用 \033[K 原地清除行尾避免整屏清屏闪烁
+        printf '\033[K\n\033[K\n\033[K\n\033[K\n'
+        printf '   ========================================\033[K\n'
+        printf '             URSA SERVER MONITOR\033[K\n'
+        printf '   ========================================\033[K\n'
+        printf '   Model     : %s\033[K\n' "$DEV_MODEL"
+        printf '   OS        : %s\033[K\n' "$OS_NAME"
+        printf '   Kernel    : %s\033[K\n' "$KERNEL_VER"
+        printf '   ----------------------------------------\033[K\n'
+        printf '   Time      : %s\033[K\n' "$now"
+        printf '   Boot At   : %s\033[K\n' "$boot_at"
+        printf '   Boot Cost : %s\033[K\n' "$BOOT_COST"
+        printf '   Uptime    : %s\033[K\n' "$up_time"
+        printf '   ----------------------------------------\033[K\n'
+        printf '   CPU Usage : %s (load %s)\033[K\n' "$cpu_pct" "$load_avg"
+        printf '   Max Temp  : %s\033[K\n' "$cpu_temp"
+        printf '   Battery   : %s\033[K\n' "$bat_info"
+        printf '   Memory    : %s\033[K\n' "$mem_info"
+        printf '   Swap      : %s\033[K\n' "$swap_info"
+        printf '   Disk (/)  : %s\033[K\n' "$disk_info"
+        printf '   ----------------------------------------\033[K\n'
+        printf '   Wi-Fi IP  : %s\033[K\n' "$ip_info"
+        printf '   Net Rate  : %s\033[K\n' "$NET_RATE"
+        printf '   Net Total : %s\033[K\n' "$NET_TOTAL"
+        printf '   Conn/User : %s TCP | %s login\033[K\n' "$tcp_cnt" "$ssh_cnt"
+        printf '   ----------------------------------------\033[K\n'
+        printf '   Services:\033[K\n'
         for svc in ssh nginx postgresql redis-server gcc-backend; do
             st=$(systemctl is-active "$svc" 2>/dev/null) || true
             [ -n "$st" ] || st="unknown"
-            printf '     %-14s %s\n' "$svc" "$st"
+            printf '     %-14s %s\033[K\n' "$svc" "$st"
         done
-        printf '   ----------------------------------------\n'
-        printf '   Top CPU Processes:\n'
+        printf '   ----------------------------------------\033[K\n'
+        printf '   Top CPU Processes:\033[K\n'
         ps -eo comm,%cpu,%mem --sort=-%cpu --no-headers 2>/dev/null | head -n 3 | while read -r p_name p_cpu p_mem; do
-            printf '     %-16s CPU %5s%% MEM %5s%%\n' "$p_name" "$p_cpu" "$p_mem"
+            printf '     %-16s CPU %5s%% MEM %5s%%\033[K\n' "$p_name" "$p_cpu" "$p_mem"
         done
-        printf '   ========================================\n'
-        printf '   Press Power Key: Screen On / Off\n'
+        printf '   ========================================\033[K\n'
+        printf '   Press Power Key: Screen On / Off\033[K\033[J'
     } > "$TTY_DEV" 2>/dev/null || true
 }
 
@@ -230,6 +230,7 @@ screen_on() {
         [ -r "$FONT_FILE" ] && setfont "$FONT_FILE" -C "$TTY_DEV" 2>/dev/null || true
         FONT_SET=1
     fi
+    printf '\033[H\033[2J\033[?25l' > "$TTY_DEV" 2>/dev/null || true
     echo 300 > "$BACKLIGHT_DIR/brightness" 2>/dev/null || true
     STATE="on"
     start_monitor
