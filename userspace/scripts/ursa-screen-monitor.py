@@ -63,6 +63,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "services": ["ssh", "nginx", "postgresql", "redis-server", "gcc-backend"],
     "refresh_sec": 3,
     "brightness": 300,
+    "screen_timeout_sec": 120,
 }
 
 BRIGHTNESS_LEVELS = [
@@ -71,6 +72,7 @@ BRIGHTNESS_LEVELS = [
     ("high", 700),
 ]
 REFRESH_LEVELS = [1, 3, 5, 10]
+SCREEN_TIMEOUT_LEVELS = [60, 120, 300, 600, 1800, 0]
 
 # ============================ ANSI 样式常量 ============================
 
@@ -128,12 +130,15 @@ I18N: dict[str, dict[str, str]] = {
         "m_ctrl_svc": "服务快捷控制",
         "m_refresh": "刷新间隔",
         "m_bright": "屏幕亮度",
+        "m_auto_sleep": "自动息屏",
         "m_lang": "界面语言",
         "m_power": "系统电源操作",
         "lang_name": "中文 (简体)",
         "bright_low": "低",
         "bright_mid": "中",
         "bright_high": "高",
+        "sleep_never": "永不",
+        "sleep_min": "{m} 分钟",
         "no_svc_selected": "未选择任何服务，请在菜单中添加",
         "selected_cnt": "已选 {n} 项",
         "act_restart": "重启服务 (restart)",
@@ -189,12 +194,15 @@ I18N: dict[str, dict[str, str]] = {
         "m_ctrl_svc": "Service Control",
         "m_refresh": "Refresh Interval",
         "m_bright": "Brightness",
+        "m_auto_sleep": "Auto Sleep",
         "m_lang": "Language",
         "m_power": "Power Options",
         "lang_name": "English",
         "bright_low": "Low",
         "bright_mid": "Mid",
         "bright_high": "High",
+        "sleep_never": "Never",
+        "sleep_min": "{m}m",
         "no_svc_selected": "No services selected",
         "selected_cnt": "{n} selected",
         "act_restart": "Restart Service",
@@ -696,6 +704,7 @@ class UrsaApp:
         self.vol_hold_code: int | None = None
         self.vol_next_repeat = 0.0
         self.last_dash_refresh = 0.0
+        self.last_activity_ts = time.monotonic()
         self.cached_snap: dict[str, Any] | None = None
 
         self.sel = selectors.DefaultSelector()
@@ -735,6 +744,8 @@ class UrsaApp:
                     cfg["refresh_sec"] = int(raw["refresh_sec"])
                 if isinstance(raw.get("brightness"), int):
                     cfg["brightness"] = raw["brightness"]
+                if raw.get("screen_timeout_sec") in SCREEN_TIMEOUT_LEVELS:
+                    cfg["screen_timeout_sec"] = int(raw["screen_timeout_sec"])
         except (OSError, json.JSONDecodeError):
             pass
         # 若底层终端不支持 CJK（无 fbterm），回退为英文显示防止方块乱码
@@ -759,6 +770,17 @@ class UrsaApp:
     def set_toast(self, msg: str, sec: float = 2.5) -> None:
         self.toast = msg
         self.toast_until = time.monotonic() + sec
+
+    def _format_screen_timeout(self, sec: int) -> str:
+        if sec <= 0:
+            return self.t("sleep_never")
+        return self.t("sleep_min", m=sec // 60)
+
+    def _sleep_now(self) -> None:
+        self.pwr_press_ts = None
+        self.vol_hold_code = None
+        self.power_confirm = ""
+        self.screen.turn_off()
 
     def open_input_devices(self) -> None:
         """扫描并注册电源键与音量键对应的 /dev/input/event* 设备。"""
@@ -798,6 +820,7 @@ class UrsaApp:
             if code == KEY_POWER and value == 1:
                 self.ignore_next_pwr_release = True
                 self.pwr_press_ts = None
+                self.last_activity_ts = now
                 self.page = "dashboard"
                 self.cursor = 0
                 self.scroll = 0
@@ -810,6 +833,7 @@ class UrsaApp:
 
         # 亮屏状态：处理电源键（短按确定 / 长按 >2s 息屏）
         if code == KEY_POWER:
+            self.last_activity_ts = now
             if value == 1:
                 self.pwr_press_ts = now
             elif value == 0:
@@ -828,6 +852,7 @@ class UrsaApp:
         # 音量加/减：统一软件连发（修复音量减驱动无内核 autorepeat 的问题）
         if code in (KEY_VOLUMEUP, KEY_VOLUMEDOWN):
             if value == 1:
+                self.last_activity_ts = now
                 delta = -1 if code == KEY_VOLUMEUP else 1
                 self.on_move(delta)
                 self.render(force_collect=False)
@@ -840,7 +865,7 @@ class UrsaApp:
         if self.page == "dashboard":
             return 1
         if self.page == "main_menu":
-            return 7
+            return 8
         if self.page == "select_services":
             return 1 + len(self.all_services)
         if self.page == "control_services":
@@ -902,11 +927,21 @@ class UrsaApp:
                 self._save_config()
                 self.set_toast(self.t("msg_saved"))
             elif self.cursor == 5:
+                cur_t = self.config["screen_timeout_sec"]
+                idx = (
+                    (SCREEN_TIMEOUT_LEVELS.index(cur_t) + 1) % len(SCREEN_TIMEOUT_LEVELS)
+                    if cur_t in SCREEN_TIMEOUT_LEVELS
+                    else 1
+                )
+                self.config["screen_timeout_sec"] = SCREEN_TIMEOUT_LEVELS[idx]
+                self._save_config()
+                self.set_toast(self.t("msg_saved"))
+            elif self.cursor == 6:
                 if self.use_cjk:
                     self.config["lang"] = "en" if self.config["lang"] == "zh" else "zh"
                     self._save_config()
                     self.set_toast(self.t("msg_saved"))
-            elif self.cursor == 6:
+            elif self.cursor == 7:
                 self.page = "power_menu"
                 self.cursor = 0
                 self.power_confirm = ""
@@ -951,7 +986,7 @@ class UrsaApp:
         if self.page == "power_menu":
             if self.cursor == 0:
                 self.page = "main_menu"
-                self.cursor = 6
+                self.cursor = 7
                 self.power_confirm = ""
             elif self.cursor == 1:
                 if self.power_confirm == "reboot":
@@ -1111,6 +1146,7 @@ class UrsaApp:
             (self.t("m_ctrl_svc"), ">"),
             (self.t("m_refresh"), f"{self.config['refresh_sec']}s"),
             (self.t("m_bright"), f"{self.t('bright_' + b_label)} ({self.config['brightness']})"),
+            (self.t("m_auto_sleep"), self._format_screen_timeout(self.config["screen_timeout_sec"])),
             (self.t("m_lang"), self.t("lang_name")),
             (self.t("m_power"), ">"),
         ]
@@ -1225,13 +1261,13 @@ class UrsaApp:
             # 检测长按电源键 >= 2s 立即息屏
             if self.screen.is_on and self.pwr_press_ts is not None:
                 if now - self.pwr_press_ts >= LONG_PRESS_SEC:
-                    self.pwr_press_ts = None
                     self.ignore_next_pwr_release = True
-                    self.screen.turn_off()
+                    self._sleep_now()
                     continue
 
-            # 计算下次 select 超时时间：息屏时完全阻塞(None)，亮屏按刷新周期/长按反馈/音量连发动态调整
+            # 计算下次 select 超时时间：息屏时完全阻塞(None)，亮屏按刷新周期/长按反馈/音量连发/自动息屏动态调整
             timeout: float | None = None
+            idle_limit = self.config["screen_timeout_sec"]
             if self.screen.is_on:
                 if self.pwr_press_ts is not None:
                     timeout = 0.2
@@ -1242,6 +1278,9 @@ class UrsaApp:
                     timeout = max(0.05, next_due - now)
                 else:
                     timeout = 1.0
+                if idle_limit > 0:
+                    idle_rem = max(0.0, idle_limit - (now - self.last_activity_ts))
+                    timeout = min(timeout, idle_rem)
 
             events = self.sel.select(timeout=timeout)
             for key, _ in events:
@@ -1271,6 +1310,7 @@ class UrsaApp:
 
             now = time.monotonic()
             if self.vol_hold_code is not None and now >= self.vol_next_repeat:
+                self.last_activity_ts = now
                 delta = -1 if self.vol_hold_code == KEY_VOLUMEUP else 1
                 self.on_move(delta)
                 self.render(force_collect=False)
@@ -1278,11 +1318,13 @@ class UrsaApp:
 
             if self.pwr_press_ts is not None:
                 if now - self.pwr_press_ts >= LONG_PRESS_SEC:
-                    self.pwr_press_ts = None
                     self.ignore_next_pwr_release = True
-                    self.screen.turn_off()
+                    self._sleep_now()
                 else:
                     self.render(force_collect=False)
+            elif idle_limit > 0 and (now - self.last_activity_ts >= idle_limit):
+                self._sleep_now()
+                continue
             elif self.page == "dashboard" and (now - self.last_dash_refresh >= self.config["refresh_sec"]):
                 self.render(force_collect=True)
 
