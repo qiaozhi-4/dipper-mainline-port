@@ -9,6 +9,8 @@ FONT_FILE="/usr/share/consolefonts/Lat15-TerminusBold32x16.psf.gz"
 STATE="off"
 BOOT_COST=""
 FONT_SET=0
+PREV_CPU_TOTAL=0
+PREV_CPU_IDLE=0
 
 find_pwrkey_dev() {
     for p in /sys/class/input/event*/device/name; do
@@ -42,14 +44,38 @@ get_cpu_temp() {
     awk "BEGIN { printf \"%.1f C\", $max_t / 1000 }"
 }
 
+get_cpu_usage() {
+    read -r _ u n s id io irq sirq st _ < /proc/stat
+    total=$((u + n + s + id + io + irq + sirq + st))
+    idle=$((id + io))
+    if [ "$PREV_CPU_TOTAL" -eq 0 ]; then
+        PREV_CPU_TOTAL=$total
+        PREV_CPU_IDLE=$idle
+        sleep 0.2
+        read -r _ u n s id io irq sirq st _ < /proc/stat
+        total=$((u + n + s + id + io + irq + sirq + st))
+        idle=$((id + io))
+    fi
+    dt=$((total - PREV_CPU_TOTAL))
+    di=$((idle - PREV_CPU_IDLE))
+    PREV_CPU_TOTAL=$total
+    PREV_CPU_IDLE=$idle
+    if [ "$dt" -gt 0 ]; then
+        awk "BEGIN { printf \"%.1f%%\", ($dt - $di) * 100 / $dt }"
+    else
+        echo "0.0%"
+    fi
+}
+
 render_dashboard() {
     get_boot_cost
     now=$(date '+%Y-%m-%d %H:%M:%S')
     boot_at=$(uptime -s 2>/dev/null || echo "unknown")
     up_time=$(uptime -p 2>/dev/null | sed 's/^up //' || echo "unknown")
+    cpu_pct=$(get_cpu_usage)
     load_avg=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null)
     cpu_temp=$(get_cpu_temp)
-    mem_info=$(free -h | awk '/^Mem:/ {printf "%s / %s (avail %s)", $3, $2, $7}')
+    mem_info=$(free -m | awk '/^Mem:/ {printf "%.1fG / %.1fG (%.1f%%)", $3/1024, $2/1024, ($3*100)/$2}')
     disk_info=$(df -h / | awk 'NR==2 {printf "%s / %s (%s)", $3, $2, $5}')
     ip_info=$(ip -4 -o addr show wlan0 2>/dev/null | awk '{print $4}' | head -n 1)
     [ -n "$ip_info" ] || ip_info="disconnected"
@@ -66,7 +92,7 @@ render_dashboard() {
         printf '   Boot Cost : %s\n' "$BOOT_COST"
         printf '   Uptime    : %s\n' "$up_time"
         printf '   ----------------------------------------\n'
-        printf '   CPU Load  : %s\n' "$load_avg"
+        printf '   CPU Usage : %s (load %s)\n' "$cpu_pct" "$load_avg"
         printf '   Max Temp  : %s\n' "$cpu_temp"
         printf '   Memory    : %s\n' "$mem_info"
         printf '   Disk (/)  : %s\n' "$disk_info"
