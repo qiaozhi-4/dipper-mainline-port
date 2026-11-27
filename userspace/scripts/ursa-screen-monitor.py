@@ -634,12 +634,12 @@ class ScreenController:
             Path(BACKLIGHT_PATH).write_text("0\n", encoding="utf-8")
         except OSError:
             pass
-        self.write("\033[H\033[2J\033[?25l")
+        self.write("\033[H\033[2J\033[?25l\033[?1c")
 
     def turn_on_prepare(self) -> None:
         """确保背光电源开启并清屏，待首帧渲染完成后再点亮背光。"""
         self._write_bl_power(0)
-        self.write("\033[H\033[2J\033[?25l")
+        self.write("\033[H\033[2J\033[?25l\033[?1c")
         self.is_on = True
 
     def turn_on_backlight(self, brightness: int) -> None:
@@ -1200,7 +1200,7 @@ class UrsaApp:
         else:
             lines = self._render_dashboard(force_collect)
 
-        self.screen.write("\033[H\033[?25l" + "\n".join(lines))
+        self.screen.write("\033[H\033[?25l\033[?1c" + "\n".join(lines))
 
     # ------------------------ 主事件循环 ------------------------
 

@@ -19,8 +19,10 @@ if command -v fbterm >/dev/null 2>&1; then
         sleep 0.2
     fi
     echo 0 > /sys/class/backlight/ae94000.dsi.0/bl_power 2>/dev/null || true
-    # 清空原生 fbcon 缓冲区，防止唤醒瞬间露出旧内容
-    printf '\033[H\033[2J\033[?25l' > "$TTY_DEV" 2>/dev/null || true
+    # 抑制低级别内核日志冲刷 tty1，关闭 fbcon 光标闪烁，并清空原生 fbcon 缓冲区与光标
+    dmesg -n 2 2>/dev/null || true
+    echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
+    printf '\033[H\033[2J\033[?25l\033[?1c' > "$TTY_DEV" 2>/dev/null || true
     exec < "$TTY_DEV" > "$TTY_DEV" 2>&1
     exec fbterm -n "Noto Sans Mono CJK SC" -s 24 -- "$PY_BIN" "$MON_SCRIPT"
 fi

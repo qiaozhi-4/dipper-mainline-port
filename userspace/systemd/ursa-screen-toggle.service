@@ -1,6 +1,6 @@
 [Unit]
 Description=Ursa Interactive Screen Monitor & Menu Daemon
-After=systemd-user-sessions.service
+After=plymouth-quit.service systemd-user-sessions.service
 
 [Service]
 Type=simple
