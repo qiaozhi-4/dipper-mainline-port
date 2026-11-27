@@ -69,7 +69,26 @@ def patch_ursa_dts(dts: str) -> str:
                 dts = dts[: m.start()] + block + dts[end_pos + 1 :]
                 n_mdss = 1
 
-    print(f"DTS 补丁: 电池={n_bat}, 移除MAC={n_mac}, 禁用mdss(用simplefb)={n_mdss}")
+    # 5) 仅在 ufshc@1d84000 块内移除 UFS 低频 OPP (opp-50000000)，锁定 200MHz 避免动态变频触发 pa_err/dl_err
+    n_ufs = 0
+    m_ufs = re.search(r"ufshc@1d84000\s*\{", dts)
+    if m_ufs:
+        depth = 0
+        end_pos = -1
+        for i in range(m_ufs.end() - 1, len(dts)):
+            if dts[i] == "{":
+                depth += 1
+            elif dts[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    end_pos = i
+                    break
+        if end_pos > 0:
+            ublock = dts[m_ufs.start() : end_pos + 1]
+            ublock, n_ufs = re.subn(r"\s*opp-50000000\s*\{[^}]*\};", "", ublock, count=1)
+            dts = dts[: m_ufs.start()] + ublock + dts[end_pos + 1 :]
+
+    print(f"DTS 补丁: 电池={n_bat}, 移除MAC={n_mac}, 禁用mdss(用simplefb)={n_mdss}, 移除UFS低频OPP={n_ufs}")
     return dts
 
 
