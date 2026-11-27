@@ -8,6 +8,9 @@ MON_PID_FILE="/run/ursa-screen-mon.pid"
 FONT_FILE="/usr/share/consolefonts/Lat15-TerminusBold32x16.psf.gz"
 STATE="off"
 BOOT_COST=""
+DEV_MODEL=""
+OS_NAME=""
+KERNEL_VER=""
 FONT_SET=0
 PREV_CPU_TOTAL=0
 PREV_CPU_IDLE=0
@@ -24,10 +27,21 @@ find_pwrkey_dev() {
     echo "/dev/input/event0"
 }
 
-get_boot_cost() {
+get_sys_meta() {
     if [ -z "$BOOT_COST" ]; then
         BOOT_COST="$(systemd-analyze 2>/dev/null | sed -n '1s/.*= //p')"
         [ -n "$BOOT_COST" ] || BOOT_COST="unknown"
+    fi
+    if [ -z "$DEV_MODEL" ]; then
+        DEV_MODEL="$(tr -d '\0' < /sys/firmware/devicetree/base/model 2>/dev/null)"
+        [ -n "$DEV_MODEL" ] || DEV_MODEL="$(uname -n 2>/dev/null || echo unknown)"
+    fi
+    if [ -z "$OS_NAME" ]; then
+        OS_NAME="$(. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME")"
+        [ -n "$OS_NAME" ] || OS_NAME="Linux"
+    fi
+    if [ -z "$KERNEL_VER" ]; then
+        KERNEL_VER="$(uname -r 2>/dev/null || echo unknown)"
     fi
 }
 
@@ -68,7 +82,7 @@ get_cpu_usage() {
 }
 
 render_dashboard() {
-    get_boot_cost
+    get_sys_meta
     now=$(date '+%Y-%m-%d %H:%M:%S')
     boot_at=$(uptime -s 2>/dev/null || echo "unknown")
     up_time=$(uptime -p 2>/dev/null | sed 's/^up //' || echo "unknown")
@@ -87,6 +101,10 @@ render_dashboard() {
         printf '   ========================================\n'
         printf '             URSA SERVER MONITOR\n'
         printf '   ========================================\n'
+        printf '   Model     : %s\n' "$DEV_MODEL"
+        printf '   OS        : %s\n' "$OS_NAME"
+        printf '   Kernel    : %s\n' "$KERNEL_VER"
+        printf '   ----------------------------------------\n'
         printf '   Time      : %s\n' "$now"
         printf '   Boot At   : %s\n' "$boot_at"
         printf '   Boot Cost : %s\n' "$BOOT_COST"
