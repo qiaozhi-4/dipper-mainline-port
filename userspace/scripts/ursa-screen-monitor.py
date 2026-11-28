@@ -782,6 +782,20 @@ class UrsaApp:
         self.power_confirm = ""
         self.screen.turn_off()
 
+    def _wake_up(self) -> None:
+        """点亮屏幕并切回监控面板首页，同时刷新无操作计时。"""
+        self.pwr_press_ts = None
+        self.vol_hold_code = None
+        self.last_activity_ts = time.monotonic()
+        self.page = "dashboard"
+        self.cursor = 0
+        self.scroll = 0
+        self.power_confirm = ""
+        self.screen.turn_on_prepare()
+        self.last_dash_refresh = 0.0
+        self.render(force_collect=True)
+        self.screen.turn_on_backlight(self.config["brightness"])
+
     def open_input_devices(self) -> None:
         """扫描并注册电源键与音量键对应的 /dev/input/event* 设备。"""
         for fd in self.input_fds:
@@ -819,16 +833,7 @@ class UrsaApp:
         if not self.screen.is_on:
             if code == KEY_POWER and value == 1:
                 self.ignore_next_pwr_release = True
-                self.pwr_press_ts = None
-                self.last_activity_ts = now
-                self.page = "dashboard"
-                self.cursor = 0
-                self.scroll = 0
-                self.power_confirm = ""
-                self.screen.turn_on_prepare()
-                self.last_dash_refresh = 0.0
-                self.render(force_collect=True)
-                self.screen.turn_on_backlight(self.config["brightness"])
+                self._wake_up()
             return
 
         # 亮屏状态：处理电源键（短按确定 / 长按 >2s 息屏）
@@ -1247,9 +1252,9 @@ class UrsaApp:
         signal.signal(signal.SIGINT, _stop)
         signal.signal(signal.SIGTERM, _stop)
 
-        # 启动后默认息屏，等待电源键唤醒
-        self.screen.turn_off()
+        # 启动后默认亮屏显示监控面板，无操作超时后按配置自动息屏
         self.open_input_devices()
+        self._wake_up()
 
         while self.running:
             if not self.input_fds:
