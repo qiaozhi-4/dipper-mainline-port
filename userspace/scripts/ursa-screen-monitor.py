@@ -791,10 +791,10 @@ class UrsaApp:
         self.cursor = 0
         self.scroll = 0
         self.power_confirm = ""
+        self.screen.turn_on_backlight(self.config["brightness"])
         self.screen.turn_on_prepare()
         self.last_dash_refresh = 0.0
         self.render(force_collect=True)
-        self.screen.turn_on_backlight(self.config["brightness"])
 
     def open_input_devices(self) -> None:
         """扫描并注册电源键与音量键对应的 /dev/input/event* 设备。"""
