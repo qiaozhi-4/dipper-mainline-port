@@ -60,7 +60,7 @@ LIST_PAGE_SIZE = 18
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "lang": "zh",
-    "services": ["ssh", "nginx", "postgresql", "redis-server", "gcc-backend"],
+    "services": [],
     "refresh_sec": 3,
     "brightness": 300,
     "screen_timeout_sec": 120,
@@ -141,6 +141,7 @@ I18N: dict[str, dict[str, str]] = {
         "sleep_min": "{m} 分钟",
         "no_svc_selected": "未选择任何服务，请在菜单中添加",
         "selected_cnt": "已选 {n} 项",
+        "svc_missing": "(不存在)",
         "act_restart": "重启服务 (restart)",
         "act_start": "启动服务 (start)",
         "act_stop": "停止服务 (stop)",
@@ -205,6 +206,7 @@ I18N: dict[str, dict[str, str]] = {
         "sleep_min": "{m}m",
         "no_svc_selected": "No services selected",
         "selected_cnt": "{n} selected",
+        "svc_missing": "(missing)",
         "act_restart": "Restart Service",
         "act_start": "Start Service",
         "act_stop": "Stop Service",
@@ -693,6 +695,7 @@ class UrsaApp:
         self.cursor = 0
         self.scroll = 0
         self.all_services: list[str] = []
+        self.missing_services: set[str] = set()
         self.active_service = ""
         self.power_confirm = ""  # "" | "reboot" | "poweroff"
         self.toast = ""
@@ -908,11 +911,21 @@ class UrsaApp:
                 self.page = "dashboard"
                 self.cursor = 0
             elif self.cursor == 1:
-                self.all_services = list_all_services()
+                existing = list_all_services()
+                existing_set = set(existing)
+                missing: list[str] = []
+                seen_missing: set[str] = set()
+                for svc in self.config["services"]:
+                    if svc not in existing_set and svc not in seen_missing:
+                        missing.append(svc)
+                        seen_missing.add(svc)
+                self.missing_services = seen_missing
+                self.all_services = missing + existing
                 self.page = "select_services"
                 self.cursor = 0
                 self.scroll = 0
             elif self.cursor == 2:
+                self.missing_services = set()
                 self.all_services = list_all_services()
                 self.page = "control_services"
                 self.cursor = 0
@@ -1177,7 +1190,8 @@ class UrsaApp:
             svc = self.all_services[idx - 1]
             if is_select_mode:
                 checked = "[x]" if svc in self.config["services"] else "[ ]"
-                lines.append(self._menu_row(f"{checked} {svc}", selected))
+                badge = self.t("svc_missing") if svc in self.missing_services else ""
+                lines.append(self._menu_row(f"{checked} {svc}", selected, badge))
             else:
                 lines.append(self._menu_row(svc, selected, ">"))
 
