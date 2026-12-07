@@ -154,7 +154,15 @@ I18N: dict[str, dict[str, str]] = {
         "pwr_confirm_off": "!! 确认立即关闭设备？再按电源键执行 !!",
         "disconnected": "未连接",
         "none": "未启用",
+        "unknown": "未知",
+        "lbl_status": "当前状态",
         "tcp_login": "{tcp} TCP | {ssh} 登录",
+        "bat_charging": "充电中",
+        "bat_discharging": "放电中",
+        "bat_not_charging": "未充电",
+        "bat_full": "已充满",
+        "bat_paused": "暂停充电",
+        "bat_unknown": "未知",
     },
     "en": {
         "title_dash": "URSA SERVER MONITOR",
@@ -219,7 +227,15 @@ I18N: dict[str, dict[str, str]] = {
         "pwr_confirm_off": "!! Confirm POWEROFF? Press Power again !!",
         "disconnected": "disconnected",
         "none": "none",
+        "unknown": "unknown",
+        "lbl_status": "Status",
         "tcp_login": "{tcp} TCP | {ssh} login",
+        "bat_charging": "Charging",
+        "bat_discharging": "Discharging",
+        "bat_not_charging": "Not charging",
+        "bat_full": "Full",
+        "bat_paused": "Paused",
+        "bat_unknown": "Unknown",
     },
 }
 
@@ -420,12 +436,12 @@ class SystemCollector:
                     max_t = val
         return max_t / 1000.0
 
-    def get_battery(self) -> str:
+    def get_battery(self) -> dict[str, Any] | None:
         bdir = Path("/sys/class/power_supply/qcom-battery")
         if not (bdir / "capacity").exists():
-            return "unknown"
+            return None
         cap = read_text(str(bdir / "capacity"), "?")
-        st = read_text(str(bdir / "status"), "?")
+        st = read_text(str(bdir / "status"), "Unknown")
         t_raw = read_text(str(bdir / "temp"), "0")
         try:
             t_c = int(t_raw) / 10.0
@@ -437,19 +453,21 @@ class SystemCollector:
         cdir = Path("/sys/class/power_supply/pmi8998-charger")
         chg_online = read_text(str(cdir / "online"), "")
         chg_max = read_text(str(cdir / "current_max"), "")
-        if chg_online == "1" and chg_max == "0":
-            st_txt = "Paused"
-        else:
-            st_txt = st
+        st_txt = "Paused" if (chg_online == "1" and chg_max == "0") else st
 
         cur_raw = read_text(str(bdir / "current_now"), "")
-        cur_part = ""
+        cur_ma: int | None = None
         try:
             cur_ma = round(int(cur_raw) / 1000.0)
-            cur_part = f", {cur_ma:+d}mA"
         except ValueError:
             pass
-        return f"{cap}% ({st_txt}{cur_part}, {t_c:.1f}C)"
+
+        return {
+            "cap": cap,
+            "status": st_txt,
+            "cur_ma": cur_ma,
+            "temp_c": t_c,
+        }
 
     def get_mem_swap(self) -> tuple[str, float, str, float]:
         info: dict[str, int] = {}
@@ -512,13 +530,16 @@ class SystemCollector:
         self.ensure_meta()
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
         _, boot_at = run_cmd(["uptime", "-s"])
-        _, up_raw = run_cmd(["uptime", "-p"])
-        up_time = up_raw.removeprefix("up ") if up_raw else "unknown"
+        uptime_raw = read_text("/proc/uptime").split()
+        try:
+            uptime_sec: int | None = max(0, int(float(uptime_raw[0]))) if uptime_raw else None
+        except ValueError:
+            uptime_sec = None
         cpu_pct = self.get_cpu_pct()
         load_parts = read_text("/proc/loadavg").split()[:3]
         load_str = " ".join(load_parts) if load_parts else "-"
         temp_c = self.get_max_temp()
-        bat_str = self.get_battery()
+        bat_info = self.get_battery()
         mem_str, mem_pct, swap_str, swap_pct = self.get_mem_swap()
         disk_str, disk_pct = self.get_disk_root()
         ip_str, net_rate, net_tot = self.get_net_stats()
@@ -547,13 +568,13 @@ class SystemCollector:
             "arch": self.arch_name,
             "kernel": self.kernel_ver,
             "now": now_str,
-            "boot_at": boot_at or "unknown",
+            "boot_at": boot_at or "",
             "boot_cost": self.boot_cost,
-            "uptime": up_time,
+            "uptime_sec": uptime_sec,
             "cpu_pct": cpu_pct,
             "load": load_str,
             "temp_c": temp_c,
-            "battery": bat_str,
+            "battery": bat_info,
             "mem_str": mem_str,
             "mem_pct": mem_pct,
             "swap_str": swap_str,
@@ -1077,6 +1098,56 @@ class UrsaApp:
         content = f"{FG_GRAY}{lbl_txt}{RST}: {bar}{right}"
         return self._box_line(content, raw_width=self.box_cols)
 
+    def _format_uptime(self, uptime_sec: int | None) -> str:
+        """按当前界面语言格式化系统运行时长。"""
+        if uptime_sec is None:
+            return self.t("unknown")
+        days = uptime_sec // 86400
+        hours = (uptime_sec % 86400) // 3600
+        minutes = (uptime_sec % 3600) // 60
+        if self.config["lang"] == "zh":
+            parts: list[str] = []
+            if days:
+                parts.append(f"{days} 天")
+            if hours:
+                parts.append(f"{hours} 小时")
+            if minutes or not parts:
+                if not parts and uptime_sec < 60:
+                    return f"{uptime_sec} 秒"
+                parts.append(f"{minutes} 分钟")
+            return " ".join(parts)
+
+        parts = []
+        if days:
+            parts.append(f"{days} {'day' if days == 1 else 'days'}")
+        if hours:
+            parts.append(f"{hours} {'hour' if hours == 1 else 'hours'}")
+        if minutes or not parts:
+            if not parts and uptime_sec < 60:
+                return f"{uptime_sec} {'second' if uptime_sec == 1 else 'seconds'}"
+            parts.append(f"{minutes} {'minute' if minutes == 1 else 'minutes'}")
+        return ", ".join(parts)
+
+    def _format_battery(self, bat: dict[str, Any] | None) -> str:
+        """按当前界面语言格式化电池状态。"""
+        if not bat:
+            return self.t("unknown")
+        status_map = {
+            "charging": "bat_charging",
+            "discharging": "bat_discharging",
+            "not charging": "bat_not_charging",
+            "full": "bat_full",
+            "paused": "bat_paused",
+            "unknown": "bat_unknown",
+        }
+        raw_status = str(bat.get("status", "Unknown"))
+        st_key = status_map.get(raw_status.lower())
+        st_label = self.t(st_key) if st_key else raw_status
+        cur_ma = bat.get("cur_ma")
+        cur_part = f", {cur_ma:+d}mA" if cur_ma is not None else ""
+        temp_c = float(bat.get("temp_c", 0.0))
+        return f"{bat.get('cap', '?')}% ({st_label}{cur_part}, {temp_c:.1f}°C)"
+
     def _render_dashboard(self, force_collect: bool) -> list[str]:
         now = time.monotonic()
         if force_collect or self.cached_snap is None or (now - self.last_dash_refresh >= self.config["refresh_sec"]):
@@ -1091,15 +1162,16 @@ class UrsaApp:
         lines.append(self._kv_line(self.t("lbl_kernel"), s["kernel"]))
         lines.append(self._box_sep())
         lines.append(self._kv_line(self.t("lbl_time"), s["now"]))
-        lines.append(self._kv_line(self.t("lbl_boot_at"), s["boot_at"]))
-        lines.append(self._kv_line(self.t("lbl_boot_cost"), s["boot_cost"]))
-        lines.append(self._kv_line(self.t("lbl_uptime"), s["uptime"]))
+        lines.append(self._kv_line(self.t("lbl_boot_at"), s["boot_at"] or self.t("unknown")))
+        boot_cost = self.t("unknown") if s["boot_cost"] == "unknown" else s["boot_cost"]
+        lines.append(self._kv_line(self.t("lbl_boot_cost"), boot_cost))
+        lines.append(self._kv_line(self.t("lbl_uptime"), self._format_uptime(s["uptime_sec"])))
         lines.append(self._box_sep())
 
         lines.append(self._bar_line(self.t("lbl_cpu"), s["cpu_pct"], f"({s['load']})"))
         temp_color = FG_RED if s["temp_c"] >= 75 else (FG_YELLOW if s["temp_c"] >= 60 else FG_GREEN)
         lines.append(self._kv_line(self.t("lbl_temp"), f"{s['temp_c']:.1f} °C", temp_color))
-        lines.append(self._kv_line(self.t("lbl_bat"), s["battery"]))
+        lines.append(self._kv_line(self.t("lbl_bat"), self._format_battery(s["battery"])))
         lines.append(self._bar_line(self.t("lbl_mem"), s["mem_pct"], s["mem_str"]))
         if s["swap_str"]:
             lines.append(self._bar_line(self.t("lbl_swap"), s["swap_pct"], s["swap_str"]))
@@ -1205,7 +1277,7 @@ class UrsaApp:
     def _render_service_action(self) -> list[str]:
         _, st = run_cmd(["systemctl", "is-active", self.active_service], timeout=1.0)
         lines = self._box_top(f"{self.t('title_svc_act')}: {self.active_service}")
-        lines.append(self._kv_line("Status", st or "unknown"))
+        lines.append(self._kv_line(self.t("lbl_status"), st or self.t("unknown")))
         lines.append(self._box_sep())
         items = [
             self.t("back_list"),
