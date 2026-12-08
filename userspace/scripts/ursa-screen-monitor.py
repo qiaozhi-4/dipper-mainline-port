@@ -15,6 +15,7 @@ try:
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
+import ipaddress
 import json
 import os
 import selectors
@@ -27,8 +28,11 @@ try:
     import termios
 except ImportError:  # pragma: no cover
     termios = None  # type: ignore[assignment]
+import threading
 import time
 import unicodedata
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +78,16 @@ BRIGHTNESS_LEVELS = [
 REFRESH_LEVELS = [1, 3, 5, 10]
 SCREEN_TIMEOUT_LEVELS = [60, 120, 300, 600, 1800, 0]
 
+# 公网 IP 探测配置（纯文本接口，按顺序回退）
+PUBLIC_IP_ENDPOINTS = (
+    "https://ip.sb",
+    "https://ifconfig.me/ip",
+    "https://ipinfo.io/ip",
+    "https://ident.me",
+)
+PUBLIC_IP_TTL_SEC = 300.0
+PUBLIC_IP_RETRY_SEC = 30.0
+
 # ============================ ANSI 样式常量 ============================
 
 RST = "\033[0m"
@@ -113,6 +127,7 @@ I18N: dict[str, dict[str, str]] = {
         "lbl_swap": "交换分区",
         "lbl_disk": "系统磁盘",
         "lbl_wifi": "Wi-Fi IP",
+        "lbl_public_ip": "公网 IP",
         "lbl_net_rate": "实时网速",
         "lbl_net_tot": "累计流量",
         "lbl_conn": "连接会话",
@@ -153,6 +168,8 @@ I18N: dict[str, dict[str, str]] = {
         "pwr_confirm_reboot": "!! 确认立即重启设备？再按电源键执行 !!",
         "pwr_confirm_off": "!! 确认立即关闭设备？再按电源键执行 !!",
         "disconnected": "未连接",
+        "fetching": "获取中...",
+        "unavailable": "不可用",
         "none": "未启用",
         "unknown": "未知",
         "lbl_status": "当前状态",
@@ -186,6 +203,7 @@ I18N: dict[str, dict[str, str]] = {
         "lbl_swap": "Swap",
         "lbl_disk": "Disk (/)",
         "lbl_wifi": "Wi-Fi IP",
+        "lbl_public_ip": "Public IP",
         "lbl_net_rate": "Net Rate",
         "lbl_net_tot": "Net Total",
         "lbl_conn": "Conn/User",
@@ -226,6 +244,8 @@ I18N: dict[str, dict[str, str]] = {
         "pwr_confirm_reboot": "!! Confirm REBOOT? Press Power again !!",
         "pwr_confirm_off": "!! Confirm POWEROFF? Press Power again !!",
         "disconnected": "disconnected",
+        "fetching": "fetching...",
+        "unavailable": "unavailable",
         "none": "none",
         "unknown": "unknown",
         "lbl_status": "Status",
@@ -377,6 +397,13 @@ class SystemCollector:
         self.prev_rx = 0
         self.prev_tx = 0
         self.prev_net_ts = 0.0
+        self._public_ip_lock = threading.Lock()
+        self.public_ip = ""
+        self.public_ip_state = "idle"
+        self.public_ip_ts = 0.0
+        self.public_ip_attempt_ts = 0.0
+        self.public_ip_fetching = False
+        self.last_local_ip = ""
 
     def ensure_meta(self) -> None:
         if not self.boot_cost:
@@ -526,6 +553,70 @@ class SystemCollector:
         tot_str = f"↓{format_bytes(rx)} ↑{format_bytes(tx)}"
         return ip_str, rate_str, tot_str
 
+    @staticmethod
+    def _fetch_public_ip_once() -> str:
+        """依次请求轻量级公网 IP 接口并校验返回的 IP 格式。"""
+        for url in PUBLIC_IP_ENDPOINTS:
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "curl/8.0"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=2.5) as resp:
+                    raw = resp.read(64).decode("utf-8", errors="ignore").strip()
+                ip_obj = ipaddress.ip_address(raw)
+                return str(ip_obj)
+            except (urllib.error.URLError, OSError, ValueError):
+                continue
+        return ""
+
+    def _refresh_public_ip_worker(self) -> None:
+        """后台线程异步获取公网 IP，避免阻塞面板渲染与按键响应。"""
+        fetched = self._fetch_public_ip_once()
+        now = time.monotonic()
+        with self._public_ip_lock:
+            self.public_ip_fetching = False
+            if fetched:
+                self.public_ip = fetched
+                self.public_ip_ts = now
+                self.public_ip_state = "ok"
+            elif not self.public_ip:
+                self.public_ip_state = "unavailable"
+
+    def get_public_ip(self, local_ip: str) -> tuple[str, str]:
+        """返回缓存的公网 IP 与状态，并在需要时触发后台异步刷新。"""
+        now = time.monotonic()
+        with self._public_ip_lock:
+            if not local_ip:
+                self.last_local_ip = ""
+                self.public_ip = ""
+                self.public_ip_ts = 0.0
+                self.public_ip_state = "disconnected"
+                return "", "disconnected"
+
+            ip_changed = local_ip != self.last_local_ip
+            if ip_changed:
+                self.last_local_ip = local_ip
+                self.public_ip_ts = 0.0
+
+            need_refresh = (
+                ip_changed
+                or (not self.public_ip and (now - self.public_ip_attempt_ts >= PUBLIC_IP_RETRY_SEC))
+                or (
+                    bool(self.public_ip)
+                    and (now - self.public_ip_ts >= PUBLIC_IP_TTL_SEC)
+                    and (now - self.public_ip_attempt_ts >= PUBLIC_IP_RETRY_SEC)
+                )
+            )
+            if need_refresh and not self.public_ip_fetching:
+                self.public_ip_fetching = True
+                self.public_ip_attempt_ts = now
+                if not self.public_ip:
+                    self.public_ip_state = "fetching"
+                threading.Thread(target=self._refresh_public_ip_worker, daemon=True).start()
+
+            return self.public_ip, self.public_ip_state
+
     def collect(self, monitored_services: list[str]) -> dict[str, Any]:
         self.ensure_meta()
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -543,6 +634,7 @@ class SystemCollector:
         mem_str, mem_pct, swap_str, swap_pct = self.get_mem_swap()
         disk_str, disk_pct = self.get_disk_root()
         ip_str, net_rate, net_tot = self.get_net_stats()
+        public_ip, public_ip_state = self.get_public_ip(ip_str)
         _, ss_out = run_cmd(["ss", "-Htan", "state", "established"])
         tcp_cnt = len(ss_out.splitlines()) if ss_out else 0
         _, who_out = run_cmd(["who"])
@@ -582,6 +674,8 @@ class SystemCollector:
             "disk_str": disk_str,
             "disk_pct": disk_pct,
             "ip": ip_str,
+            "public_ip": public_ip,
+            "public_ip_state": public_ip_state,
             "net_rate": net_rate,
             "net_tot": net_tot,
             "tcp_cnt": tcp_cnt,
@@ -1183,6 +1277,15 @@ class UrsaApp:
         ip_txt = s["ip"] or self.t("disconnected")
         ip_col = FG_GREEN if s["ip"] else FG_RED
         lines.append(self._kv_line(self.t("lbl_wifi"), ip_txt, ip_col))
+        if s["public_ip"]:
+            pub_txt, pub_col = s["public_ip"], FG_GREEN
+        elif not s["ip"]:
+            pub_txt, pub_col = self.t("disconnected"), FG_RED
+        elif s["public_ip_state"] == "fetching":
+            pub_txt, pub_col = self.t("fetching"), FG_GRAY
+        else:
+            pub_txt, pub_col = self.t("unavailable"), FG_YELLOW
+        lines.append(self._kv_line(self.t("lbl_public_ip"), pub_txt, pub_col))
         lines.append(self._kv_line(self.t("lbl_net_rate"), s["net_rate"]))
         lines.append(self._kv_line(self.t("lbl_net_tot"), s["net_tot"]))
         lines.append(self._kv_line(self.t("lbl_conn"), self.t("tcp_login", tcp=s["tcp_cnt"], ssh=s["ssh_cnt"])))
